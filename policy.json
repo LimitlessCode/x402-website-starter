@@ -1,0 +1,9 @@
+{
+  "network": "eip155:8453",
+  "asset": "USDC",
+  "per_payment_usd": "0.25",
+  "per_day_usd": "1.00",
+  "allowlist": [],
+  "deny_unlisted": false,
+  "note": "deny_unlisted=false means any payee is allowed under the caps. Set it to true and list the shop payout addresses you trust."
+}

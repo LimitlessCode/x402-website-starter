@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.jsonl
+ledger*
+dist/
+.DS_Store
