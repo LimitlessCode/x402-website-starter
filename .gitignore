@@ -3,6 +3,8 @@ node_modules/
 .env.*
 !.env.example
 *.jsonl
-ledger*
+/ledger*
+# but a test file that starts with "ledger" is source, not a spend record
+!tests/ledger.test.ts
 dist/
 .DS_Store
