@@ -4,8 +4,12 @@
   "description": "Buy from x402.website with an agent: a ready USDC wallet, a spend policy, a pre-send ledger, and one command that pays for a listing.",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=20" },
-  "bin": { "x402shop": "./src/cli.ts" },
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "x402shop": "./src/cli.ts"
+  },
   "scripts": {
     "wallet:new": "tsx src/cli.ts wallet new --write",
     "wallet:show": "tsx src/cli.ts wallet show",
@@ -17,11 +21,13 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "viem": "^2.58.11" },
+  "dependencies": {
+    "viem": "^2.58.11"
+  },
   "devDependencies": {
     "@types/node": "^24.10.1",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   }
 }
