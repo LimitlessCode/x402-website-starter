@@ -53,14 +53,25 @@ export interface BuyReport {
   responseBody?: string;
 }
 
-function pickAccept(challenge: Challenge, policy: Policy, site: string): Accept {
-  const payable = challenge.accepts.filter(
+export function selectOffer(challenge: Challenge, policy: Policy, site: string): Accept {
+  const onBase = challenge.accepts.filter(
     (accept) => accept.network === "eip155:8453" || accept.network === "base" || accept.network === "",
   );
-  if (payable.length === 0) {
+  if (onBase.length === 0) {
     const offered = challenge.accepts.map((a) => `${a.network || "(no network)"}`).join(", ");
     throw new Error(
       `${site} offered ${offered}; this client pays USDC on Base (eip155:8453) only. Nothing was paid.`,
+    );
+  }
+  // Prefer an offer this client can actually settle: several may be on Base with different tokens.
+  const payable = onBase.filter((accept) => {
+    const currency = accept.currency.toLowerCase();
+    return currency === "usdc" || currency === USDC_BASE.toLowerCase();
+  });
+  if (payable.length === 0) {
+    const offered = onBase.map((a) => a.currency || "(no currency)").join(", ");
+    throw new Error(
+      `${site} offered ${offered} on Base; this client pays USDC (${USDC_BASE}) only. Nothing was paid.`,
     );
   }
   const chosen = payable[0]!;
@@ -101,14 +112,27 @@ export async function buyListing(options: BuyOptions): Promise<BuyReport> {
   const policy = parsePolicy(JSON.parse(await readFileOrDie(config.policyPath)) as unknown);
   const ledger = Ledger.open(config.ledgerPath);
   const challenge = await requestChallenge(config.site, agentKey, listingId);
-  const accepted = pickAccept(challenge, policy, config.site);
+  const accepted = selectOffer(challenge, policy, config.site);
   const reading = resolveAmount(accepted.amountRaw, listing.priceUsd);
 
-  if (accepted.expiresAt !== undefined && accepted.expiresAt <= now.getTime()) {
-    throw new Error(
-      `the terms expired at ${new Date(accepted.expiresAt).toISOString()}; ask for a fresh 402 rather than ` +
-        "paying a stale nonce",
-    );
+  // A margin, not just "not expired": the transfer still has to be broadcast, mined, and the proof
+  // presented. Terms expiring during that window would fail *after* the money had moved, so a
+  // challenge with less than this much life left is abandoned before anything is sent.
+  const EXPIRY_MARGIN_MS = 30_000;
+  if (accepted.expiresAt !== undefined) {
+    const remaining = accepted.expiresAt - now.getTime();
+    if (remaining <= 0) {
+      throw new Error(
+        `the terms expired at ${new Date(accepted.expiresAt).toISOString()}; ask for a fresh 402 rather than ` +
+          "paying a stale nonce",
+      );
+    }
+    if (remaining < EXPIRY_MARGIN_MS) {
+      throw new Error(
+        `the terms expire in ${Math.round(remaining / 1000)}s, and the transfer plus the proof cannot be ` +
+          "relied on to finish in that window. Ask for a fresh 402 (a new nonce) instead of paying this one",
+      );
+    }
   }
 
   const verdict = checkPolicy(
@@ -154,13 +178,6 @@ export async function buyListing(options: BuyOptions): Promise<BuyReport> {
         "not paying again. Inspect the ledger for the earlier attempt.",
     );
   }
-  if (ledger.seen(accepted.nonce, config.site)) {
-    // A fresh 402 for an order that was already attempted: allowed only because nothing was sent.
-    ledger.transition(accepted.nonce, config.site, "failed", {
-      detail: "retried with a fresh challenge; nothing had been sent",
-    });
-  }
-
   ledger.begin({
     site: config.site,
     listingId,

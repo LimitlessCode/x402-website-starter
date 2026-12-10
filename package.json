@@ -5,10 +5,7 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=20"
-  },
-  "bin": {
-    "x402shop": "./src/cli.ts"
+    "node": ">=20.12"
   },
   "scripts": {
     "wallet:new": "tsx src/cli.ts wallet new --write",

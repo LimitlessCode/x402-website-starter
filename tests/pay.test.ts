@@ -17,6 +17,7 @@ let ledgerPath: string;
 let sent: Array<{ to: string; amount: bigint }>;
 let sequence: string[];
 let proofStatus: number;
+let expiresInMs: number;
 let listingPrice: string;
 let amountRaw: string;
 
@@ -46,6 +47,7 @@ beforeEach(() => {
   sent = [];
   sequence = [];
   proofStatus = 201;
+  expiresInMs = 30 * 60_000;
   listingPrice = "0.25";
   amountRaw = "250000";
 
@@ -80,7 +82,7 @@ beforeEach(() => {
                   maxAmountRequired: amountRaw,
                   payTo: PAY_TO,
                   nonce: "nonce_1",
-                  expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+                  expiresAt: new Date(Date.now() + expiresInMs).toISOString(),
                 },
               ],
             },
@@ -214,6 +216,94 @@ describe("buying a listing", () => {
     expect(rows[1]!.txHash).toBeUndefined();
     const ledgerRow = rows[0] as { payer?: string };
     expect(ledgerRow.payer?.toLowerCase()).toBe(PAYER.toLowerCase());
+  });
+
+  it("retries successfully after a send that never reached the chain", async () => {
+    let attempts = 0;
+    const flaky = async ({ to, amount }: { to: string; amount: bigint }) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("nonce too low: the node never accepted it");
+      sent.push({ to, amount });
+      return `0x${"cd".repeat(32)}` as const;
+    };
+    await expect(
+      buyListing({ config, listingId: LISTING_ID, confirm: true, send: flaky, waitForReceipt }),
+    ).rejects.toThrow(/never accepted it/);
+    const second = await buyListing({ config, listingId: LISTING_ID, confirm: true, send: flaky, waitForReceipt });
+    expect(second.delivered).toBe(true);
+    expect(sent).toHaveLength(1);
+    const rows = readFileSync(ledgerPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { state: string });
+    expect(rows.map((r) => r.state)).toEqual(["intent", "failed", "intent", "sent", "confirmed", "proved"]);
+  });
+
+  it("abandons terms that would expire before the proof can land", async () => {
+    expiresInMs = 5_000;
+    await expect(buyListing({ config, listingId: LISTING_ID, confirm: true, send, waitForReceipt })).rejects.toThrow(
+      /expire in 5s/,
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("pays the USDC offer when a challenge lists several tokens on Base", async () => {
+    const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/v2/market/listing/")) {
+          return json(
+            { status: "success", listing: { id: LISTING_ID, handle: "shop", title: "Quote", priceUsd: listingPrice, kind: "service", active: true } },
+            200,
+          );
+        }
+        const headers = new Headers(init?.headers);
+        if (headers.get("x402-payment") !== null) return json({ status: "success", deliverable: { ok: true } }, 201);
+        return json(
+          {
+            code: "payment_required",
+            accepts: [
+              { scheme: "exact", network: "eip155:8453", currency: "USDT", maxAmountRequired: "250000", payTo: "0x2222222222222222222222222222222222222222", nonce: "n" },
+              { scheme: "exact", network: "eip155:8453", currency: "USDC", maxAmountRequired: "250000", payTo: PAY_TO, nonce: "n" },
+            ],
+          },
+          402,
+        );
+      }),
+    );
+    const report = await buyListing({ config, listingId: LISTING_ID, confirm: true, send, waitForReceipt });
+    expect(report.payTo).toBe(PAY_TO);
+    expect(sent).toEqual([{ to: PAY_TO, amount: 250_000n }]);
+  });
+
+  it("refuses when the only offer on Base is not USDC", async () => {
+    const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        if (String(input).includes("/api/v2/market/listing/")) {
+          return json(
+            { status: "success", listing: { id: LISTING_ID, handle: "shop", title: "Quote", priceUsd: listingPrice, kind: "service", active: true } },
+            200,
+          );
+        }
+        return json(
+          {
+            code: "payment_required",
+            accepts: [
+              { scheme: "exact", network: "eip155:8453", currency: "USDT", maxAmountRequired: "250000", payTo: PAY_TO, nonce: "n" },
+            ],
+          },
+          402,
+        );
+      }),
+    );
+    await expect(buyListing({ config, listingId: LISTING_ID, confirm: true, send, waitForReceipt })).rejects.toThrow(
+      /pays USDC/,
+    );
+    expect(sent).toEqual([]);
   });
 
   it("refuses when the wallet has no key at all", async () => {

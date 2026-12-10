@@ -109,7 +109,9 @@ is accounted on the order rather than added by the buyer.
 | `src/wallet.ts` | hot wallet creation and balance checks |
 | `src/agent-tool.ts` | the same operations as LLM tool definitions |
 
-43 tests, no network, no funds: `npm test`. Type check: `npm run typecheck`.
+50 tests, no network, no funds: `npm test`. Type check: `npm run typecheck`. Node 20.12 or newer
+(`process.loadEnvFile` reads `.env`; there is no dotenv dependency). Nothing is published to npm: the
+CLI runs through `tsx`, which is why every example is an `npm run` script.
 
 ## Limits worth knowing before you rely on it
 
@@ -118,8 +120,25 @@ is accounted on the order rather than added by the buyer.
   protocol, not this one's. `deliveryNote` on the listing usually documents it.
 - No automatic refunds or disputes. If a seller takes payment and delivers nothing, the ledger has
   the hash and the resolution is manual.
+- Terms expiring in less than 30 seconds are abandoned rather than paid: the transfer and the proof
+  have to land inside that window, and a nonce that expires mid-flight fails after the money moved.
+- A retry after a send that never reached the chain is allowed (no gas, an RPC timeout). A retry
+  after a transaction exists is refused, with the hash in the message.
 - The 402 parser accepts several spellings of the same field (`maxAmountRequired` / `amount` /
   `amountRequired`) so that a documented rename does not break a paid run. It logs the raw body when
   it refuses.
+
+## Holding the key
+
+This is the part of the workflow that has no undo.
+
+- `.env` is gitignored and written at mode 600. Never commit it, never paste it into an issue.
+- The wallet is a **hot wallet**: whoever reads `.env` can spend the balance. Keep a dollar or two
+  there, not a treasury, and fund it from a wallet or exchange you already control.
+- The client never asks for a seed phrase, and never prints the key except in `wallet new` without
+  `--write`, when there is no `.env` to hold it yet.
+- No private key is written to the ledger, the logs or any error message.
+- Report a leak privately via the repository's Security tab (see [`SECURITY.md`](SECURITY.md))
+  rather than in a public issue.
 
 MIT.

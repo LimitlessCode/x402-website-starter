@@ -32,6 +32,17 @@ export interface Entry {
 /** States after which money may have left the wallet, or is about to. Counted against the daily cap. */
 const SPENDING_STATES: ReadonlySet<LedgerState> = new Set<LedgerState>(["intent", "sent", "confirmed", "proved"]);
 
+/**
+ * True when no row for this nonce could correspond to a transfer on chain.
+ *
+ * The test is the absence of a hash rather than a list of states: `sent`, `confirmed` and `proved`
+ * are only ever written after a hash exists, so a hash is the fact that matters and the states are
+ * just the story around it.
+ */
+function nothingWasBroadcast(rows: readonly Entry[]): boolean {
+  return rows.every((row) => row.txHash === undefined && (row.state === "intent" || row.state === "failed"));
+}
+
 function key(site: string, nonce: string): string {
   return `${site}|${nonce}`;
 }
@@ -77,15 +88,21 @@ export class Ledger {
   }
 
   /**
-   * Record a new attempt. Refuses a nonce that already exists: a repeated nonce means the seller is
-   * asking for a second payment for the same order, and that is exactly the case worth stopping.
+   * Record a new attempt.
+   *
+   * A nonce that was attempted and **never broadcast** may be attempted again: the first try cost
+   * nothing, and the common causes (no gas, an RPC that timed out) are exactly the ones worth
+   * retrying. A nonce with a transaction against it may not, because a second payment for the same
+   * order is the failure this class exists to prevent.
    */
   begin(entry: Omit<Entry, "ts" | "state">): Entry {
-    if (this.seen(entry.nonce, entry.site)) {
-      const rows = this.history(entry.nonce, entry.site);
+    const rows = this.history(entry.nonce, entry.site);
+    if (rows.length > 0 && !nothingWasBroadcast(rows)) {
+      const tx = rows.find((row) => row.txHash !== undefined)?.txHash;
       throw new Error(
-        `nonce ${entry.nonce} is already in the ledger (${rows.map((r) => r.state).join(" → ")}); ` +
-          "refusing to pay it again",
+        `nonce ${entry.nonce} is already in the ledger (${rows.map((r) => r.state).join(" → ")})` +
+          (tx === undefined ? "" : ` with transaction ${tx}`) +
+          "; refusing to pay it again",
       );
     }
     const row: Entry = { ...entry, ts: Date.now(), state: "intent" };
@@ -147,8 +164,7 @@ export class Ledger {
   /** True when this nonce was recorded but never got as far as a transaction hash. */
   neverSent(nonce: string, site: string): boolean {
     const rows = this.history(nonce, site);
-    if (rows.length === 0) return true;
-    return rows.every((row) => row.state === "intent" && row.txHash === undefined);
+    return rows.length === 0 || nothingWasBroadcast(rows);
   }
 }
 

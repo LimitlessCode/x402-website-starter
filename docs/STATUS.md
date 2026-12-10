@@ -27,6 +27,10 @@ than its evidence. Nothing here is aspirational; each line is one of "run agains
 | a refusal sends nothing | `tests/pay.test.ts` |
 | a rejected proof does not trigger a retry | `tests/pay.test.ts` |
 | the amount reading is resolved against the public price | `tests/site.test.ts` |
+| a retry is allowed when nothing was broadcast, refused when a hash exists | `tests/ledger.test.ts`, `tests/pay.test.ts` |
+| spend is counted once across a retry, and once across four state changes | `tests/ledger.test.ts` |
+| terms expiring within 30 s are abandoned before any send | `tests/pay.test.ts` |
+| the USDC offer is chosen when a challenge also lists USDT on Base | `tests/pay.test.ts` |
 
 ## Not verified: the 402 body
 
@@ -71,8 +75,9 @@ tx hash:                  (not yet)
   docs say the field is `amountUsd`; whether the server compares it as a string, a number, or not at
   all is unknown. A mismatch shows up as a `402` on the proof call, which this client treats as a hard
   stop rather than a retry.
-- **The nonce lifecycle.** A nonce is assumed single-use per order. If the site issues a new nonce
-  per challenge for the same order, a retried purchase is fine and the ledger records each attempt.
+- **The nonce lifecycle.** A nonce is assumed single-use per order, and a retry is permitted only
+  when no transaction hash exists for it. If the site issues a fresh nonce per challenge instead,
+  that is harmless: the ledger groups by nonce, so each attempt is separate either way.
 - **Gas price on Base.** Not estimated or capped by this client: viem fills it and the node's estimate
   is used. A spike costs cents, not dollars, at these amounts, but nothing here guards against it.
 - **Service delivery.** Some listings deliver a redeem flow on the seller's own domain. That step is

@@ -37,6 +37,8 @@ export interface WalletStatus {
   address: Address;
   eth: string;
   usdc: string;
+  /** USDC in 6-decimal units. The string above is for humans; this is the value to compare. */
+  usdcRaw: bigint;
   /** True when the wallet holds at least `needed` USDC. */
   canAfford: boolean;
 }
@@ -60,6 +62,7 @@ export async function walletStatus(
     address,
     eth: formatEther(wei),
     usdc: formatUnits(units, USDC_DECIMALS),
+    usdcRaw: units,
     canAfford: neededUsd === undefined ? units > 0n : units >= neededUsd,
   };
 }

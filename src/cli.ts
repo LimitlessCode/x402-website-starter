@@ -19,7 +19,7 @@ import { formatUsd } from "./money.js";
 import { Ledger } from "./ledger.js";
 import { parsePolicy } from "./policy.js";
 import { fetchListing, fetchListings, requestChallenge, resolveAmount } from "./site.js";
-import { buyListing, spendSummary } from "./pay.js";
+import { buyListing, selectOffer, spendSummary } from "./pay.js";
 
 function json(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -66,14 +66,23 @@ const main = async (): Promise<void> => {
         const wallet = newWallet();
         if (values.write) {
           const envPath = ".env";
-          if (existsSync(envPath) && !readFileSync(envPath, "utf8").includes("X402_PRIVATE_KEY=0x\n")) {
-            fail(
-              ".env already exists and looks configured. Refusing to overwrite it — move it aside first " +
-                "if you really want a new wallet.",
-            );
+          let agentKey = "x402_live_replace_me";
+          if (existsSync(envPath)) {
+            const existing = readFileSync(envPath, "utf8");
+            if (/^X402_PRIVATE_KEY=0x[0-9a-fA-F]{64}$/m.test(existing)) {
+              fail(
+                ".env already holds a private key. Refusing to overwrite a wallet that may have funds: " +
+                  "move .env aside first if you really want a new one.",
+              );
+            }
+            const kept = existing.match(/^X402_AGENT_KEY=(.+)$/m)?.[1]?.trim();
+            if (kept !== undefined && kept !== "" && !/replace|changeme|example/i.test(kept)) {
+              agentKey = kept;
+              process.stderr.write("kept the existing X402_AGENT_KEY from .env\n");
+            }
           }
           const body = [
-            "X402_AGENT_KEY=x402_live_replace_me",
+            `X402_AGENT_KEY=${agentKey}`,
             `X402_PRIVATE_KEY=${wallet.privateKey}`,
             "BASE_RPC_URL=https://mainnet.base.org",
             "X402_POLICY=./policy.json",
@@ -104,15 +113,15 @@ const main = async (): Promise<void> => {
         return;
       }
       if (action === "check") {
-        const usdc = BigInt(Math.round(Number(status.usdc) * 1e6));
-        const needsGas = Number(status.eth) === 0;
+        const needsGas = status.eth === "0";
         json({
           ...status,
+          usdcRaw: status.usdcRaw.toString(),
           per_payment_cap_usd: policy === undefined ? null : formatUsd(policy.per_payment_usd),
-          can_pay_one: usdc > 0n,
+          can_pay_one: status.usdcRaw > 0n,
           has_gas: !needsGas,
           verdict:
-            usdc === 0n
+            status.usdcRaw === 0n
               ? "this wallet has no USDC on Base yet"
               : needsGas
                 ? "has USDC but no ETH: the transfer will fail without gas"
@@ -151,7 +160,14 @@ const main = async (): Promise<void> => {
         return;
       }
       const challenge = await requestChallenge(config.site, requireAgentKey(config), listingId);
-      const accept = challenge.accepts[0]!;
+      // Show the offer the buyer would actually pay, not merely the first one the server listed.
+      let accept = challenge.accepts[0]!;
+      let selection: string | undefined;
+      try {
+        accept = selectOffer(challenge, policy, config.site);
+      } catch (error) {
+        selection = (error as Error).message;
+      }
       let reading;
       try {
         reading = resolveAmount(accept.amountRaw, listing.priceUsd);
@@ -159,6 +175,7 @@ const main = async (): Promise<void> => {
         reading = { error: String(error) };
       }
       json({
+        selected_offer: selection ?? `${accept.currency} on ${accept.network}`,
         listing,
         offers: challenge.accepts.map((a) => ({
           scheme: a.scheme,

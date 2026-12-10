@@ -18,11 +18,12 @@ const base = {
 };
 
 describe("the ledger", () => {
-  it("refuses to record the same nonce twice", () => {
+  it("refuses a second payment for a nonce that was paid", () => {
     const { path } = freshLedger();
     const ledger = Ledger.open(path);
     ledger.begin({ ...base, nonce: "n1" });
-    expect(() => ledger.begin({ ...base, nonce: "n1" })).toThrow(/already in the ledger/);
+    ledger.transition("n1", base.site, "sent", { txHash: "0xabc" as const });
+    expect(() => ledger.begin({ ...base, nonce: "n1" })).toThrow(/already in the ledger \(intent → sent\)/);
   });
 
   it("appends state changes for a nonce instead of rewriting it", () => {
@@ -76,6 +77,34 @@ describe("the ledger", () => {
     expect(ledger.neverSent("n1", base.site)).toBe(true);
     ledger.transition("n1", base.site, "sent", { txHash: "0xabc" as const });
     expect(ledger.neverSent("n1", base.site)).toBe(false);
+  });
+
+  it("allows a retry when nothing was ever broadcast", () => {
+    const { path } = freshLedger();
+    const ledger = Ledger.open(path);
+    ledger.begin({ ...base, nonce: "n1" });
+    ledger.transition("n1", base.site, "failed", { detail: "insufficient funds for gas" });
+    expect(ledger.neverSent("n1", base.site)).toBe(true);
+    expect(() => ledger.begin({ ...base, nonce: "n1" })).not.toThrow();
+  });
+
+  it("refuses a retry once a transaction exists, and names it", () => {
+    const { path } = freshLedger();
+    const ledger = Ledger.open(path);
+    ledger.begin({ ...base, nonce: "n1" });
+    ledger.transition("n1", base.site, "sent", { txHash: "0xdead" as const });
+    expect(ledger.neverSent("n1", base.site)).toBe(false);
+    expect(() => ledger.begin({ ...base, nonce: "n1" })).toThrow(/with transaction 0xdead/);
+  });
+
+  it("counts a nonce once however many times it was attempted", () => {
+    const { path } = freshLedger();
+    const ledger = Ledger.open(path);
+    ledger.begin({ ...base, nonce: "n1" });
+    ledger.transition("n1", base.site, "failed", { detail: "no gas" });
+    ledger.begin({ ...base, nonce: "n1" });
+    ledger.transition("n1", base.site, "sent", { txHash: "0xabc" as const });
+    expect(ledger.spentToday()).toBe(250_000n);
   });
 
   it("refuses to read a ledger it cannot parse", () => {
