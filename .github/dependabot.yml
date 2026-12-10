@@ -5,6 +5,14 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # A starter people run on their own machines: the type definitions must not describe APIs the
+    # oldest supported Node (20.12) does not have, and a compiler major is a deliberate decision, not
+    # something that should arrive on a Monday.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
